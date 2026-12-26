@@ -1,3 +1,7 @@
+pub mod arithmetic;
+pub mod control;
+pub mod host;
+pub mod memory;
 pub mod stack;
 
 use crate::env::{ActKind, Env};
