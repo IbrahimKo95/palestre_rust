@@ -8,6 +8,8 @@ use crate::env::{ActKind, Env};
 use crate::fault::Fault;
 use crate::pbc::Program;
 
+const JUMPDEST: u8 = 0x43;
+
 pub struct ActRecord {
     pub kind: ActKind,
     pub arg: i64,
