@@ -7,6 +7,7 @@ pub mod stack;
 use crate::env::{ActKind, Env};
 use crate::fault::Fault;
 use crate::pbc::Program;
+use crate::vm::control::CallStack;
 use crate::vm::stack::Stack;
 
 const HALT: u8 = 0x00;
@@ -19,7 +20,15 @@ const OVER: u8 = 0x06;
 const ROT: u8 = 0x07;
 const CONSTX: u8 = 0x08;
 
+const JMP: u8 = 0x40;
+const JZ: u8 = 0x41;
+const JNZ: u8 = 0x42;
 const JUMPDEST: u8 = 0x43;
+const JMPX: u8 = 0x44;
+
+const CALL: u8 = 0x50;
+const RETURN: u8 = 0x51;
+const CALLX: u8 = 0x52;
 
 const GAS: u8 = 0x71;
 const TRACE: u8 = 0xF0;
@@ -56,6 +65,7 @@ pub fn run_turn(
 fn run_until_halt(program: &Program, budget: u32, result: &mut TurnResult) -> Result<(), Fault> {
     let code = &program.code;
     let mut stack = Stack::new();
+    let mut calls = CallStack::new();
     let mut pc = 0;
 
     loop {
@@ -82,6 +92,16 @@ fn run_until_halt(program: &Program, budget: u32, result: &mut TurnResult) -> Re
             OVER => stack::over(&mut stack)?,
             ROT => stack::rot(&mut stack)?,
             CONSTX => stack::constx(&mut stack, &program.constants)?,
+
+            JMP => pc = control::jmp(code, pc, operand as i16)?,
+            JZ => pc = control::jz(&mut stack, code, pc, operand as i16)?,
+            JNZ => pc = control::jnz(&mut stack, code, pc, operand as i16)?,
+            JUMPDEST => {}
+            JMPX => pc = control::jmpx(&mut stack, code)?,
+
+            CALL => pc = control::call(&mut calls, code, pc, operand as i16)?,
+            RETURN => pc = control::ret(&mut calls)?,
+            CALLX => pc = control::callx(&mut stack, &mut calls, code, pc)?,
             GAS => stack.push(i64::from(budget - result.gas_used))?,
             TRACE => result.trace.push(stack.pop()?),
             _ => return Err(Fault::BadOpcode),
@@ -100,6 +120,16 @@ fn gas_cost(opcode: u8) -> Option<u32> {
         OVER => 1,
         ROT => 1,
         CONSTX => 2,
+
+        JMP => 2,
+        JZ => 2,
+        JNZ => 2,
+        JUMPDEST => 1,
+        JMPX => 3,
+
+        CALL => 6,
+        RETURN => 4,
+        CALLX => 7,
         GAS => 2,
         TRACE => 1,
         _ => return None,
@@ -109,7 +139,7 @@ fn gas_cost(opcode: u8) -> Option<u32> {
 
 fn operand_size(opcode: u8) -> usize {
     match opcode {
-        CONST | PUSHI16 => 2,
+        CONST | PUSHI16 | JMP | JZ | JNZ | CALL => 2,
         _ => 0,
     }
 }
@@ -175,6 +205,18 @@ mod tests {
     }
 
     #[test]
+    fn jz_and_jnz_skip_the_halt() {
+        let code = [
+            PUSHI16, 0, 0, JZ, 0, 1, HALT, JUMPDEST, PUSHI16, 0, 1, JNZ, 0, 1, HALT, JUMPDEST,
+            PUSHI16, 0, 7, TRACE, HALT,
+        ];
+        let result = run(&code, 1000);
+        assert_eq!(result.fault, None);
+        assert_eq!(result.gas_used, 10);
+        assert_eq!(result.trace, [7]);
+    }
+
+    #[test]
     fn halt_is_free_even_without_gas_left() {
         let result = run(&[PUSHI16, 0, 1, HALT], 1);
         assert_eq!(result.fault, None);
@@ -197,6 +239,13 @@ mod tests {
     }
 
     #[test]
+    fn case_006_decode_jump_into_operand() {
+        let result = run(&[JMP, 0, 2, PUSHI16, 0, JUMPDEST, HALT], 1000);
+        assert_eq!(result.fault, None);
+        assert_eq!(result.gas_used, 3);
+    }
+
+    #[test]
     fn case_007_decode_pc_past_end() {
         let result = run(&[PUSHI16, 0, 5, TRACE, PUSHI16, 0, 9], 1000);
         assert_eq!(result.fault, Some(Fault::PcOutOfRange));
@@ -209,6 +258,31 @@ mod tests {
         let result = run(&[PUSHI16, 0, 1].repeat(65), 1000);
         assert_eq!(result.fault, Some(Fault::StackOverflow));
         assert_eq!(result.gas_used, 65);
+    }
+
+    #[test]
+    fn case_015_gas_loop_runs_out() {
+        let code = [JUMPDEST, PUSHI16, 0, 1, DROP, JMP, 0xFF, 0xF8];
+        let result = run(&code, 14);
+        assert_eq!(result.fault, Some(Fault::OutOfGas));
+        assert_eq!(result.gas_used, 13);
+    }
+
+    #[test]
+    fn case_023_call_stack_overflow() {
+        let code = [CALL, 0, 1, HALT, JUMPDEST, CALL, 0xFF, 0xFC, RETURN];
+        let result = run(&code, 1000);
+        assert_eq!(result.fault, Some(Fault::CallStackOverflow));
+        assert_eq!(result.gas_used, 118);
+    }
+
+    #[test]
+    fn case_024_call_return_without_a_frame() {
+        let code = [CALL, 0, 1, RETURN, JUMPDEST, PUSHI16, 0, 7, TRACE, RETURN];
+        let result = run(&code, 1000);
+        assert_eq!(result.fault, Some(Fault::CallStackUnderflow));
+        assert_eq!(result.gas_used, 17);
+        assert_eq!(result.trace, [7]);
     }
 
     #[test]
@@ -227,6 +301,26 @@ mod tests {
         assert_eq!(result.fault, None);
         assert_eq!(result.gas_used, 7);
         assert_eq!(result.trace, [1, 3, 2]);
+    }
+
+    #[test]
+    fn case_051_jump_jmpx_target_is_absolute() {
+        let code = [PUSHI16, 0, 4, JMPX, JUMPDEST, PUSHI16, 0, 7, TRACE, HALT];
+        let result = run(&code, 1000);
+        assert_eq!(result.fault, None);
+        assert_eq!(result.gas_used, 7);
+        assert_eq!(result.trace, [7]);
+    }
+
+    #[test]
+    fn case_054_call_callx_returns_like_call() {
+        let code = [
+            CONST, 0, 0, CALLX, TRACE, HALT, JUMPDEST, PUSHI16, 0, 42, RETURN,
+        ];
+        let result = run_with_constants(&[6], &code, 1000);
+        assert_eq!(result.fault, None);
+        assert_eq!(result.gas_used, 15);
+        assert_eq!(result.trace, [42]);
     }
 
     #[test]
