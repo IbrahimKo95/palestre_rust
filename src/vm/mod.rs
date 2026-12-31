@@ -20,6 +20,30 @@ const OVER: u8 = 0x06;
 const ROT: u8 = 0x07;
 const CONSTX: u8 = 0x08;
 
+const ADD: u8 = 0x10;
+const SUB: u8 = 0x11;
+const MUL: u8 = 0x12;
+const DIV: u8 = 0x13;
+const MOD: u8 = 0x14;
+const NEG: u8 = 0x15;
+
+const EQ: u8 = 0x20;
+const LT: u8 = 0x21;
+const GT: u8 = 0x22;
+const NOT: u8 = 0x23;
+const AND: u8 = 0x24;
+const OR: u8 = 0x25;
+const XOR: u8 = 0x26;
+const SHL: u8 = 0x27;
+const SHR: u8 = 0x28;
+const BNOT: u8 = 0x29;
+const SAR: u8 = 0x2D;
+
+const LOADX: u8 = 0x30;
+const STOREX: u8 = 0x31;
+const LOAD: u8 = 0x32;
+const STORE: u8 = 0x33;
+
 const JMP: u8 = 0x40;
 const JZ: u8 = 0x41;
 const JNZ: u8 = 0x42;
@@ -30,6 +54,9 @@ const CALL: u8 = 0x50;
 const RETURN: u8 = 0x51;
 const CALLX: u8 = 0x52;
 
+const SENSE: u8 = 0x60;
+const ACT: u8 = 0x61;
+const RAND: u8 = 0x70;
 const GAS: u8 = 0x71;
 const TRACE: u8 = 0xF0;
 
@@ -48,9 +75,9 @@ pub struct TurnResult {
 
 pub fn run_turn(
     program: &Program,
-    _mem: &mut [i64; 256],
+    mem: &mut [i64; 256],
     budget: u16,
-    _env: &mut dyn Env,
+    env: &mut dyn Env,
 ) -> TurnResult {
     let mut result = TurnResult {
         gas_used: 0,
@@ -58,11 +85,17 @@ pub fn run_turn(
         act: None,
         trace: Vec::with_capacity(usize::from(budget)),
     };
-    result.fault = run_until_halt(program, u32::from(budget), &mut result).err();
+    result.fault = run_until_halt(program, mem, u32::from(budget), env, &mut result).err();
     result
 }
 
-fn run_until_halt(program: &Program, budget: u32, result: &mut TurnResult) -> Result<(), Fault> {
+fn run_until_halt(
+    program: &Program,
+    mem: &mut [i64; 256],
+    budget: u32,
+    env: &mut dyn Env,
+    result: &mut TurnResult,
+) -> Result<(), Fault> {
     let code = &program.code;
     let mut stack = Stack::new();
     let mut calls = CallStack::new();
@@ -93,6 +126,30 @@ fn run_until_halt(program: &Program, budget: u32, result: &mut TurnResult) -> Re
             ROT => stack::rot(&mut stack)?,
             CONSTX => stack::constx(&mut stack, &program.constants)?,
 
+            ADD => arithmetic::add(&mut stack)?,
+            SUB => arithmetic::sub(&mut stack)?,
+            MUL => arithmetic::mul(&mut stack)?,
+            DIV => arithmetic::div(&mut stack)?,
+            MOD => arithmetic::modulo(&mut stack)?,
+            NEG => arithmetic::neg(&mut stack)?,
+
+            EQ => arithmetic::eq(&mut stack)?,
+            LT => arithmetic::lt(&mut stack)?,
+            GT => arithmetic::gt(&mut stack)?,
+            NOT => arithmetic::not(&mut stack)?,
+            AND => arithmetic::and(&mut stack)?,
+            OR => arithmetic::or(&mut stack)?,
+            XOR => arithmetic::xor(&mut stack)?,
+            SHL => arithmetic::shl(&mut stack)?,
+            SHR => arithmetic::shr(&mut stack)?,
+            BNOT => arithmetic::bnot(&mut stack)?,
+            SAR => arithmetic::sar(&mut stack)?,
+
+            LOADX => memory::loadx(&mut stack, mem)?,
+            STOREX => memory::storex(&mut stack, mem)?,
+            LOAD => memory::load(&mut stack, mem, operand as u8)?,
+            STORE => memory::store(&mut stack, mem, operand as u8)?,
+
             JMP => pc = control::jmp(code, pc, operand as i16)?,
             JZ => pc = control::jz(&mut stack, code, pc, operand as i16)?,
             JNZ => pc = control::jnz(&mut stack, code, pc, operand as i16)?,
@@ -102,6 +159,10 @@ fn run_until_halt(program: &Program, budget: u32, result: &mut TurnResult) -> Re
             CALL => pc = control::call(&mut calls, code, pc, operand as i16)?,
             RETURN => pc = control::ret(&mut calls)?,
             CALLX => pc = control::callx(&mut stack, &mut calls, code, pc)?,
+
+            SENSE => host::sense(&mut stack, env, operand as u8)?,
+            ACT => host::act(&mut stack, env, &mut result.act, operand as u8)?,
+            RAND => host::rand(&mut stack, env)?,
             GAS => stack.push(i64::from(budget - result.gas_used))?,
             TRACE => result.trace.push(stack.pop()?),
             _ => return Err(Fault::BadOpcode),
@@ -121,6 +182,30 @@ fn gas_cost(opcode: u8) -> Option<u32> {
         ROT => 1,
         CONSTX => 2,
 
+        ADD => 2,
+        SUB => 2,
+        MUL => 2,
+        DIV => 7,
+        MOD => 7,
+        NEG => 2,
+
+        EQ => 2,
+        LT => 2,
+        GT => 2,
+        NOT => 2,
+        AND => 2,
+        OR => 2,
+        XOR => 4,
+        SHL => 3,
+        SHR => 6,
+        BNOT => 2,
+        SAR => 6,
+
+        LOADX => 4,
+        STOREX => 5,
+        LOAD => 3,
+        STORE => 4,
+
         JMP => 2,
         JZ => 2,
         JNZ => 2,
@@ -130,6 +215,10 @@ fn gas_cost(opcode: u8) -> Option<u32> {
         CALL => 6,
         RETURN => 4,
         CALLX => 7,
+
+        SENSE => 8,
+        ACT => 12,
+        RAND => 5,
         GAS => 2,
         TRACE => 1,
         _ => return None,
@@ -140,6 +229,7 @@ fn gas_cost(opcode: u8) -> Option<u32> {
 fn operand_size(opcode: u8) -> usize {
     match opcode {
         CONST | PUSHI16 | JMP | JZ | JNZ | CALL => 2,
+        LOAD | STORE | SENSE | ACT => 1,
         _ => 0,
     }
 }
@@ -147,6 +237,7 @@ fn operand_size(opcode: u8) -> usize {
 fn read_operand(code: &[u8], start: usize, size: usize) -> Result<u16, Fault> {
     match code.get(start..start + size) {
         Some([]) => Ok(0),
+        Some([byte]) => Ok(u16::from(*byte)),
         Some([high, low]) => Ok(u16::from_be_bytes([*high, *low])),
         _ => Err(Fault::Truncated),
     }
@@ -182,6 +273,12 @@ mod tests {
 
     fn run(code: &[u8], budget: u16) -> TurnResult {
         run_with_constants(&[], code, budget)
+    }
+
+    #[test]
+    fn exactly_43_opcodes_are_known() {
+        let known = (0..=255).filter(|opcode| gas_cost(*opcode).is_some());
+        assert_eq!(known.count(), 43);
     }
 
     #[test]
