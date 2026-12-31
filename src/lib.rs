@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
+pub mod arena;
 pub mod env;
+pub mod exec;
 pub mod fault;
 pub mod pbc;
 pub mod vm;
