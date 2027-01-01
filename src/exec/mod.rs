@@ -257,6 +257,12 @@ mod tests {
         client
     }
 
+    const HALT_PBC: [u8; 13] = [b'P', b'B', b'C', b'1', 1, 0, 0, 0, 0, 0, 0, 1, 0x00];
+
+    fn submit_halt(client: &mut TcpStream) {
+        write_frame(client, SUBMIT, &HALT_PBC).unwrap();
+    }
+
     fn send(client: &mut TcpStream, kind: u8, payload: &str) {
         write_frame(client, kind, payload.as_bytes()).unwrap();
     }
@@ -279,7 +285,7 @@ mod tests {
     fn open_and_submit(client: &mut TcpStream) {
         send(client, OPEN, r#"{"proto":1,"client":"test"}"#);
         assert_eq!(receive(client).0, READY);
-        send(client, SUBMIT, "PBC1");
+        submit_halt(client);
         assert_eq!(receive(client).0, SESSION);
     }
 
@@ -295,11 +301,12 @@ mod tests {
         assert_eq!(kind, READY);
         assert_eq!(ready["spec_version"], crate::SPEC_VERSION);
 
-        send(&mut client, SUBMIT, "PBC1");
+        submit_halt(&mut client);
         let (kind, session) = receive(&mut client);
         assert_eq!(kind, SESSION);
         assert_eq!(session["session"], "1");
-        assert_eq!(session["pbc_sha256"], sha256_hex(b"PBC1"));
+        assert_eq!(session["pbc_sha256"], sha256_hex(&HALT_PBC));
+        assert_eq!(session["code_len"], 1);
 
         send(&mut client, EXEC, &exec_request("1", 256, 1000));
         let (kind, result) = receive(&mut client);
@@ -376,10 +383,10 @@ mod tests {
         let mut client = start_server();
         open_and_submit(&mut client);
         for _ in 1..SESSIONS_MAX {
-            send(&mut client, SUBMIT, "PBC1");
+            submit_halt(&mut client);
             assert_eq!(receive(&mut client).0, SESSION);
         }
-        send(&mut client, SUBMIT, "PBC1");
+        submit_halt(&mut client);
         assert_error(&mut client, "too_many_sessions");
         send(&mut client, EXEC, &exec_request("16", 256, 1000));
         assert_eq!(receive(&mut client).0, RESULT);
