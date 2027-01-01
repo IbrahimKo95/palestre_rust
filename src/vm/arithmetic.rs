@@ -42,20 +42,27 @@ pub fn neg(stack: &mut Stack) -> Result<(), Fault> {
     stack.push(a.wrapping_neg())
 }
 
-pub fn eq(_stack: &mut Stack) -> Result<(), Fault> {
-    Err(Fault::BadOpcode)
+pub fn eq(stack: &mut Stack) -> Result<(), Fault> {
+    let b = stack.pop()?;
+    let a = stack.pop()?;
+    if a == b { stack.push(1) } else { stack.push(0) }
 }
 
-pub fn lt(_stack: &mut Stack) -> Result<(), Fault> {
-    Err(Fault::BadOpcode)
+pub fn lt(stack: &mut Stack) -> Result<(), Fault> {
+    let b = stack.pop()?;
+    let a = stack.pop()?;
+    if a < b { stack.push(1) } else { stack.push(0) }
 }
 
-pub fn gt(_stack: &mut Stack) -> Result<(), Fault> {
-    Err(Fault::BadOpcode)
+pub fn gt(stack: &mut Stack) -> Result<(), Fault> {
+    let b = stack.pop()?;
+    let a = stack.pop()?;
+    if a > b { stack.push(1) } else { stack.push(0) }
 }
 
-pub fn not(_stack: &mut Stack) -> Result<(), Fault> {
-    Err(Fault::BadOpcode)
+pub fn not(stack: &mut Stack) -> Result<(), Fault> {
+    let a = stack.pop()?;
+    if a == 0 { stack.push(1) } else { stack.push(0) }
 }
 
 pub fn and(_stack: &mut Stack) -> Result<(), Fault> {
@@ -199,6 +206,48 @@ mod tests {
     }
 
     #[test]
+    fn eq_gives_1_only_for_equal_values() {
+        let mut stack = stack_with(&[4, 4]);
+        eq(&mut stack).unwrap();
+        assert_eq!(stack.pop(), Ok(1));
+        assert_eq!(stack.pop(), Err(Fault::StackUnderflow));
+
+        let mut stack = stack_with(&[4, 5]);
+        eq(&mut stack).unwrap();
+        assert_eq!(stack.pop(), Ok(0));
+    }
+
+    #[test]
+    fn lt_compares_the_second_value_with_the_top() {
+        for (a, b, expected) in [(-1, 1, 1), (1, -1, 0), (3, 3, 0)] {
+            let mut stack = stack_with(&[a, b]);
+            lt(&mut stack).unwrap();
+            assert_eq!(stack.pop(), Ok(expected));
+            assert_eq!(stack.pop(), Err(Fault::StackUnderflow));
+        }
+    }
+
+    #[test]
+    fn gt_compares_the_second_value_with_the_top() {
+        for (a, b, expected) in [(1, -1, 1), (-1, 1, 0), (3, 3, 0)] {
+            let mut stack = stack_with(&[a, b]);
+            gt(&mut stack).unwrap();
+            assert_eq!(stack.pop(), Ok(expected));
+            assert_eq!(stack.pop(), Err(Fault::StackUnderflow));
+        }
+    }
+
+    #[test]
+    fn not_gives_1_only_for_zero() {
+        for (a, expected) in [(0, 1), (1, 0), (5, 0), (-1, 0)] {
+            let mut stack = stack_with(&[a]);
+            not(&mut stack).unwrap();
+            assert_eq!(stack.pop(), Ok(expected));
+            assert_eq!(stack.pop(), Err(Fault::StackUnderflow));
+        }
+    }
+
+    #[test]
     fn missing_values_underflow() {
         assert_eq!(add(&mut stack_with(&[1])), Err(Fault::StackUnderflow));
         assert_eq!(sub(&mut stack_with(&[1])), Err(Fault::StackUnderflow));
@@ -206,5 +255,9 @@ mod tests {
         assert_eq!(div(&mut stack_with(&[1])), Err(Fault::StackUnderflow));
         assert_eq!(modulo(&mut stack_with(&[1])), Err(Fault::StackUnderflow));
         assert_eq!(neg(&mut stack_with(&[])), Err(Fault::StackUnderflow));
+        assert_eq!(eq(&mut stack_with(&[1])), Err(Fault::StackUnderflow));
+        assert_eq!(lt(&mut stack_with(&[1])), Err(Fault::StackUnderflow));
+        assert_eq!(gt(&mut stack_with(&[1])), Err(Fault::StackUnderflow));
+        assert_eq!(not(&mut stack_with(&[])), Err(Fault::StackUnderflow));
     }
 }
