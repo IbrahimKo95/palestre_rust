@@ -1,5 +1,6 @@
 use crate::fault::Fault;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActKind {
     Move,
     Take,
